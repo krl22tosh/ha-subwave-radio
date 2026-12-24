@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Connect to SUB/WAVE Radio",
-        "description": "Enter your SUB/WAVE station URL (e.g., http://192.168.1.50:7700 or https://radio.example.com).",
+        "description": "Enter your SUB/WAVE station URL (e.g., http://your-subwave-host:7700 or https://radio.example.com).",
         "data": {
           "url": "Station URL",
           "name": "Station Name (optional)",
