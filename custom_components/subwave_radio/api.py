@@ -190,6 +190,18 @@ class SubwaveApiClient:
 
     async def async_fetch_all(self) -> SubwaveStationData:
         """Fetch health, now-playing, state, and session concurrently."""
+        try:
+            return await self._async_fetch_all_once()
+        except SubwaveAuthError:
+            # Cached station token may have expired (station restart):
+            # drop it, re-authenticate once, and retry before failing.
+            if not self._password:
+                raise
+            self._auth_token = None
+            await self.async_authenticate()
+            return await self._async_fetch_all_once()
+
+    async def _async_fetch_all_once(self) -> SubwaveStationData:
         if self._password and not self._auth_token:
             await self.async_authenticate()
 

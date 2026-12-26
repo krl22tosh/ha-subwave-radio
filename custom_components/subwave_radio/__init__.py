@@ -10,7 +10,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -58,7 +58,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     coordinator = SubwaveDataUpdateCoordinator(hass, client, entry)
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except ConfigEntryNotReady:
+        # Station server down at startup: still create entities (unavailable)
+        # and let the coordinator's poll interval revive them when the
+        # station returns, instead of the entry sitting in setup-retry
+        # with only restored orphan entities.
+        _LOGGER.warning(
+            "SUB/WAVE station unreachable at setup; entities will stay "
+            "unavailable until the station server is back"
+        )
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
 
