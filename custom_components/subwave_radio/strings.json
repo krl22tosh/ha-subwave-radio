@@ -7,7 +7,9 @@
         "data": {
           "url": "Station URL",
           "name": "Station Name (optional)",
-          "password": "Station Password (private stations only)"
+          "password": "Station Password (private stations only)",
+          "admin_username": "Station Admin Username (for skip/show/DJ controls)",
+          "admin_password": "Station Admin Password (for skip/show/DJ controls)"
         }
       }
     },
@@ -25,7 +27,9 @@
       "init": {
         "title": "SUB/WAVE Radio Options",
         "data": {
-          "scan_interval": "Polling interval (seconds)"
+          "scan_interval": "Polling interval (seconds)",
+          "admin_username": "Station Admin Username (for skip/show/DJ controls)",
+          "admin_password": "Station Admin Password (for skip/show/DJ controls)"
         }
       }
     }
@@ -39,6 +43,9 @@
     "button": {
       "like_track": {
         "name": "Like Current Track"
+      },
+      "skip_track": {
+        "name": "Skip Current Track"
       }
     },
     "media_player": {
@@ -75,6 +82,14 @@
     "text": {
       "song_request": {
         "name": "Song Request"
+      }
+    },
+    "select": {
+      "show": {
+        "name": "Show"
+      },
+      "dj": {
+        "name": "DJ"
       }
     }
   }

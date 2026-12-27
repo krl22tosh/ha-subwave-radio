@@ -34,3 +34,83 @@ like_track:
       required: false
       selector:
         text:
+
+skip_track:
+  name: Skip current track
+  description: >
+    Skip the track currently on air (station admin credentials required,
+    set in the integration options).
+  fields:
+    entry_id:
+      name: Station config entry ID
+      description: Optional config entry ID if you have multiple SUB/WAVE stations configured.
+      required: false
+      selector:
+        text:
+
+select_show:
+  name: Select show
+  description: >
+    Pin a show until the schedule changes (or for a fixed number of
+    minutes). Omit show_id for Default programming. Station admin
+    credentials required.
+  fields:
+    show_id:
+      name: Show ID
+      description: Show ID from the station schedule roster (e.g. s_671c75). Omit for Default programming.
+      required: false
+      selector:
+        text:
+    until:
+      name: Until
+      description: schedule-change ends the pin at the next grid boundary; fixed uses minutes.
+      required: false
+      default: schedule-change
+      selector:
+        select:
+          options:
+            - schedule-change
+            - fixed
+    minutes:
+      name: Minutes
+      description: Pin duration when until is fixed (15-720).
+      required: false
+      selector:
+        number:
+          min: 15
+          max: 720
+          step: 15
+    entry_id:
+      name: Station config entry ID
+      required: false
+      selector:
+        text:
+
+clear_show_override:
+  name: Clear show override
+  description: Cancel a pinned show and return to the weekly schedule (admin).
+  fields:
+    entry_id:
+      name: Station config entry ID
+      required: false
+      selector:
+        text:
+
+select_dj:
+  name: Select DJ
+  description: >
+    Set the operator-selected DJ persona (activePersonaId). A live show's
+    own persona still takes precedence on air. Station admin credentials
+    required.
+  fields:
+    persona_id:
+      name: Persona ID
+      description: DJ persona ID from the station roster (e.g. p_2ad4bf).
+      required: true
+      selector:
+        text:
+    entry_id:
+      name: Station config entry ID
+      required: false
+      selector:
+        text:

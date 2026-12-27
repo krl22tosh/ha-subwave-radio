@@ -20,6 +20,8 @@ from .api import (
     normalize_base_url,
 )
 from .const import (
+    CONF_ADMIN_PASSWORD,
+    CONF_ADMIN_USERNAME,
     CONF_PASSWORD,
     CONF_SCAN_INTERVAL,
     CONF_URL,
@@ -81,6 +83,11 @@ class SubwaveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 }
                 if password:
                     data[CONF_PASSWORD] = password
+                admin_username = (user_input.get(CONF_ADMIN_USERNAME) or "").strip()
+                admin_password = user_input.get(CONF_ADMIN_PASSWORD) or ""
+                if admin_username and admin_password:
+                    data[CONF_ADMIN_USERNAME] = admin_username
+                    data[CONF_ADMIN_PASSWORD] = admin_password
 
                 return self.async_create_entry(title=station_name, data=data)
 
@@ -89,6 +96,8 @@ class SubwaveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 vol.Required(CONF_URL, default="http://localhost:7700"): str,
                 vol.Optional(CONF_NAME, default=""): str,
                 vol.Optional(CONF_PASSWORD, default=""): str,
+                vol.Optional(CONF_ADMIN_USERNAME, default=""): str,
+                vol.Optional(CONF_ADMIN_PASSWORD, default=""): str,
             }
         )
 
@@ -134,6 +143,20 @@ class SubwaveOptionsFlow(config_entries.OptionsFlow):
                     vol.Coerce(int),
                     vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL),
                 ),
+                vol.Optional(
+                    CONF_ADMIN_USERNAME,
+                    default=self._config_entry.options.get(
+                        CONF_ADMIN_USERNAME,
+                        self._config_entry.data.get(CONF_ADMIN_USERNAME, ""),
+                    ),
+                ): str,
+                vol.Optional(
+                    CONF_ADMIN_PASSWORD,
+                    default=self._config_entry.options.get(
+                        CONF_ADMIN_PASSWORD,
+                        self._config_entry.data.get(CONF_ADMIN_PASSWORD, ""),
+                    ),
+                ): str,
             }
         )
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
@@ -12,8 +13,12 @@ import aiohttp
 from .const import (
     API_ARTWORK_CURRENT,
     API_HEALTH,
+    API_DJ_SKIP,
     API_LIKE,
     API_NOW_PLAYING,
+    API_PERSONAS,
+    API_SCHEDULE_OVERRIDE,
+    API_SETTINGS,
     API_REQUEST,
     API_SCHEDULE,
     API_SESSION,
@@ -61,6 +66,10 @@ class SubwaveStationData:
     booth_logs: list[dict[str, Any]]
     private_locked: bool
     raw_now_playing: dict[str, Any]
+    shows: list[dict[str, Any]]
+    personas: list[dict[str, Any]]
+    active_persona_id: str | None
+    schedule_override: dict[str, Any] | None
 
 
 def normalize_base_url(url: str) -> str:
@@ -80,12 +89,16 @@ class SubwaveApiClient:
         base_url: str,
         password: str | None = None,
         timeout_seconds: int = 10,
+        admin_username: str | None = None,
+        admin_password: str | None = None,
     ) -> None:
         self._session = session
         self._base_url = normalize_base_url(base_url)
         self._password = password or None
         self._timeout = aiohttp.ClientTimeout(total=timeout_seconds)
         self._auth_token: str | None = None
+        self._admin_username = admin_username or None
+        self._admin_password = admin_password or None
 
     @property
     def base_url(self) -> str:
@@ -209,14 +222,23 @@ class SubwaveApiClient:
         now_playing_task = self.async_get_now_playing()
         state_task = self.async_get_state()
         session_task = self.async_get_session()
+        schedule_task = self.async_get_schedule()
+        personas_task = self.async_get_personas()
 
-        health, now_playing_payload, state_payload, session_payload = (
-            await asyncio.gather(
-                health_task,
-                now_playing_task,
-                state_task,
-                session_task,
-            )
+        (
+            health,
+            now_playing_payload,
+            state_payload,
+            session_payload,
+            schedule_payload,
+            personas_payload,
+        ) = await asyncio.gather(
+            health_task,
+            now_playing_task,
+            state_task,
+            session_task,
+            schedule_task,
+            personas_task,
         )
 
         station_status = str(health.get("status", "unknown"))
@@ -244,7 +266,7 @@ class SubwaveApiClient:
         except (TypeError, ValueError):
             listeners = 0
 
-        queue_raw = state_payload.get("queue", [])
+        queue_raw = state_payload.get("queue") or state_payload.get("upcoming", [])
         queue = queue_raw if isinstance(queue_raw, list) else []
 
         history_raw = state_payload.get("history", [])
@@ -271,7 +293,146 @@ class SubwaveApiClient:
             booth_logs=booth_logs,
             private_locked=private_locked,
             raw_now_playing=now_playing_payload,
+            shows=[
+                show
+                for show in schedule_payload.get("shows", [])
+                if isinstance(show, dict) and show.get("id") and show.get("name")
+            ],
+            personas=[
+                persona
+                for persona in personas_payload.get("personas", [])
+                if isinstance(persona, dict)
+                and persona.get("id")
+                and persona.get("name")
+            ],
+            active_persona_id=personas_payload.get("activePersonaId") or None,
+            schedule_override=(
+                schedule_payload.get("override")
+                if isinstance(schedule_payload.get("override"), dict)
+                else None
+            ),
         )
+
+
+    @property
+    def admin_configured(self) -> bool:
+        """Return True when station admin credentials are configured."""
+        return bool(self._admin_username and self._admin_password)
+
+    async def _admin_request_json(
+        self, method: str, path: str, json_body: dict[str, Any] | None = None
+    ) -> tuple[int, Any]:
+        """Call an admin-gated station endpoint with HTTP Basic auth.
+
+        Skip / show override / DJ selection are operator controls; the
+        station protects them with ADMIN_USER/ADMIN_PASS (or an operator
+        token), separate from the private-player station password.
+        """
+        if not self.admin_configured:
+            raise SubwaveRequestError(
+                "Station admin username/password not configured. Set them in "
+                "the SUB/WAVE Radio integration options to enable skip, "
+                "show and DJ controls.",
+                401,
+            )
+        creds = base64.b64encode(
+            f"{self._admin_username}:{self._admin_password}".encode()
+        ).decode()
+        url = f"{self._base_url}{path}"
+        try:
+            async with self._session.request(
+                method,
+                url,
+                json=json_body,
+                headers={
+                    "Accept": "application/json",
+                    "Authorization": f"Basic {creds}",
+                },
+                timeout=self._timeout,
+            ) as resp:
+                text = await resp.text()
+                try:
+                    data = await resp.json(content_type=None) if text else {}
+                except Exception:
+                    data = {"raw": text}
+                if resp.status in (401, 403):
+                    raise SubwaveRequestError(
+                        f"Station admin auth rejected (HTTP {resp.status}) at {path}. "
+                        "Check the admin username/password in the integration options.",
+                        resp.status,
+                    )
+                return resp.status, data
+        except SubwaveApiError:
+            raise
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise SubwaveConnectionError(
+                f"Unable to reach SUB/WAVE at {url}: {err}"
+            ) from err
+
+    @staticmethod
+    def _control_result(status: int, data: Any, action: str) -> dict[str, Any]:
+        if 200 <= status < 300:
+            return data if isinstance(data, dict) else {"status": "ok"}
+        message = data.get("error") if isinstance(data, dict) else None
+        raise SubwaveRequestError(
+            str(message or f"Station returned HTTP {status} for {action}."),
+            status,
+        )
+
+    async def async_skip_track(
+        self, expect_id: str | None = None
+    ) -> dict[str, Any]:
+        """Skip the on-air track via POST /api/dj/skip (admin)."""
+        body: dict[str, Any] = {}
+        if expect_id:
+            body["expectId"] = expect_id
+        status, data = await self._admin_request_json("POST", API_DJ_SKIP, body)
+        return self._control_result(status, data, "skip")
+
+    async def async_select_show(
+        self,
+        show_id: str | None,
+        minutes: int | None = None,
+        until: str = "schedule-change",
+    ) -> dict[str, Any]:
+        """Pin a show (or Default programming when show_id is None).
+
+        POST /api/schedule/override (admin). With until="schedule-change"
+        the pin ends at the next weekly-grid boundary; with until="fixed"
+        minutes (15-720) is required.
+        """
+        body: dict[str, Any] = {"showId": show_id, "until": until}
+        if until == "fixed":
+            body["minutes"] = minutes
+        status, data = await self._admin_request_json(
+            "POST", API_SCHEDULE_OVERRIDE, body
+        )
+        return self._control_result(status, data, "show selection")
+
+    async def async_clear_show_override(self) -> dict[str, Any]:
+        """Cancel a pinned show, back to the weekly schedule (admin)."""
+        status, data = await self._admin_request_json(
+            "DELETE", API_SCHEDULE_OVERRIDE
+        )
+        return self._control_result(status, data, "clear show override")
+
+    async def async_select_dj(self, persona_id: str) -> dict[str, Any]:
+        """Select the active DJ persona via POST /api/settings (admin).
+
+        Note: a live show's own persona takes precedence on air; this sets
+        the operator-selected persona used outside shows.
+        """
+        status, data = await self._admin_request_json(
+            "POST", API_SETTINGS, {"activePersonaId": persona_id}
+        )
+        return self._control_result(status, data, "DJ selection")
+
+    async def async_get_personas(self) -> dict[str, Any]:
+        """Fetch /api/personas (public DJ roster + activePersonaId)."""
+        status, data = await self._request_json("GET", API_PERSONAS, allow_404=True)
+        if status == 404 or status >= 400 or not isinstance(data, dict):
+            return {}
+        return data
 
     async def async_request_song(
         self, text: str, name: str | None = None
