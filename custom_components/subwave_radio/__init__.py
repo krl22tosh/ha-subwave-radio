@@ -17,15 +17,27 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .api import SubwaveApiClient, SubwaveRequestError
 from .const import (
     ATTR_ENTRY_ID,
+    ATTR_MINUTES,
     ATTR_NAME,
+    ATTR_PERSONA_ID,
+    ATTR_SHOW_ID,
     ATTR_TEXT,
+    ATTR_UNTIL,
+    CONF_ADMIN_PASSWORD,
+    CONF_ADMIN_USERNAME,
     CONF_PASSWORD,
     CONF_URL,
     DOMAIN,
     MAX_REQUEST_LENGTH,
+    OVERRIDE_MAX_MINUTES,
+    OVERRIDE_MIN_MINUTES,
     PLATFORMS,
+    SERVICE_CLEAR_SHOW_OVERRIDE,
     SERVICE_LIKE_TRACK,
     SERVICE_REQUEST_SONG,
+    SERVICE_SELECT_DJ,
+    SERVICE_SELECT_SHOW,
+    SERVICE_SKIP_TRACK,
 )
 from .coordinator import SubwaveDataUpdateCoordinator
 
@@ -47,6 +59,30 @@ SERVICE_LIKE_TRACK_SCHEMA = vol.Schema(
     }
 )
 
+SERVICE_SKIP_TRACK_SCHEMA = SERVICE_LIKE_TRACK_SCHEMA
+SERVICE_CLEAR_SHOW_OVERRIDE_SCHEMA = SERVICE_LIKE_TRACK_SCHEMA
+
+SERVICE_SELECT_SHOW_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_SHOW_ID, default=None): vol.Any(None, cv.string),
+        vol.Optional(ATTR_UNTIL, default="schedule-change"): vol.In(
+            ["fixed", "schedule-change"]
+        ),
+        vol.Optional(ATTR_MINUTES): vol.All(
+            vol.Coerce(int),
+            vol.Range(min=OVERRIDE_MIN_MINUTES, max=OVERRIDE_MAX_MINUTES),
+        ),
+        vol.Optional(ATTR_ENTRY_ID): cv.string,
+    }
+)
+
+SERVICE_SELECT_DJ_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_PERSONA_ID): cv.string,
+        vol.Optional(ATTR_ENTRY_ID): cv.string,
+    }
+)
+
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up SUB/WAVE Radio from a config entry."""
@@ -55,6 +91,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         session=session,
         base_url=entry.data[CONF_URL],
         password=entry.data.get(CONF_PASSWORD),
+        admin_username=entry.options.get(
+            CONF_ADMIN_USERNAME, entry.data.get(CONF_ADMIN_USERNAME)
+        ),
+        admin_password=entry.options.get(
+            CONF_ADMIN_PASSWORD, entry.data.get(CONF_ADMIN_PASSWORD)
+        ),
     )
 
     coordinator = SubwaveDataUpdateCoordinator(hass, client, entry)
@@ -90,8 +132,15 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok:
         hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
         if not hass.data.get(DOMAIN):
-            hass.services.async_remove(DOMAIN, SERVICE_REQUEST_SONG)
-            hass.services.async_remove(DOMAIN, SERVICE_LIKE_TRACK)
+            for service in (
+                SERVICE_REQUEST_SONG,
+                SERVICE_LIKE_TRACK,
+                SERVICE_SKIP_TRACK,
+                SERVICE_SELECT_SHOW,
+                SERVICE_CLEAR_SHOW_OVERRIDE,
+                SERVICE_SELECT_DJ,
+            ):
+                hass.services.async_remove(DOMAIN, service)
     return unload_ok
 
 
@@ -156,4 +205,99 @@ def _async_register_services(hass: HomeAssistant) -> None:
             SERVICE_LIKE_TRACK,
             handle_like_track,
             schema=SERVICE_LIKE_TRACK_SCHEMA,
+        )
+
+
+    if not hass.services.has_service(DOMAIN, SERVICE_SKIP_TRACK):
+
+        async def handle_skip_track(call: ServiceCall) -> None:
+            for coordinator in _resolve_coordinators(
+                hass, call.data.get(ATTR_ENTRY_ID)
+            ):
+                expect_id = None
+                if coordinator.data:
+                    expect_id = coordinator.data.now_playing.get(
+                        "subsonic_id"
+                    ) or coordinator.data.now_playing.get("subsonicId")
+                try:
+                    await coordinator.client.async_skip_track(expect_id)
+                except SubwaveRequestError as err:
+                    raise HomeAssistantError(str(err)) from err
+                await coordinator.async_request_refresh()
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SKIP_TRACK,
+            handle_skip_track,
+            schema=SERVICE_SKIP_TRACK_SCHEMA,
+        )
+
+    if not hass.services.has_service(DOMAIN, SERVICE_SELECT_SHOW):
+
+        async def handle_select_show(call: ServiceCall) -> None:
+            until: str = call.data.get(ATTR_UNTIL, "schedule-change")
+            minutes: int | None = call.data.get(ATTR_MINUTES)
+            if until == "fixed" and minutes is None:
+                raise HomeAssistantError(
+                    "minutes is required when until is 'fixed' "
+                    f"({OVERRIDE_MIN_MINUTES}-{OVERRIDE_MAX_MINUTES})."
+                )
+            for coordinator in _resolve_coordinators(
+                hass, call.data.get(ATTR_ENTRY_ID)
+            ):
+                try:
+                    await coordinator.client.async_select_show(
+                        call.data.get(ATTR_SHOW_ID),
+                        minutes=minutes,
+                        until=until,
+                    )
+                except SubwaveRequestError as err:
+                    raise HomeAssistantError(str(err)) from err
+                await coordinator.async_request_refresh()
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SELECT_SHOW,
+            handle_select_show,
+            schema=SERVICE_SELECT_SHOW_SCHEMA,
+        )
+
+    if not hass.services.has_service(DOMAIN, SERVICE_CLEAR_SHOW_OVERRIDE):
+
+        async def handle_clear_show_override(call: ServiceCall) -> None:
+            for coordinator in _resolve_coordinators(
+                hass, call.data.get(ATTR_ENTRY_ID)
+            ):
+                try:
+                    await coordinator.client.async_clear_show_override()
+                except SubwaveRequestError as err:
+                    raise HomeAssistantError(str(err)) from err
+                await coordinator.async_request_refresh()
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_CLEAR_SHOW_OVERRIDE,
+            handle_clear_show_override,
+            schema=SERVICE_CLEAR_SHOW_OVERRIDE_SCHEMA,
+        )
+
+    if not hass.services.has_service(DOMAIN, SERVICE_SELECT_DJ):
+
+        async def handle_select_dj(call: ServiceCall) -> None:
+            for coordinator in _resolve_coordinators(
+                hass, call.data.get(ATTR_ENTRY_ID)
+            ):
+                try:
+                    await coordinator.client.async_select_dj(
+                        call.data[ATTR_PERSONA_ID]
+                    )
+                except SubwaveRequestError as err:
+                    raise HomeAssistantError(str(err)) from err
+                await coordinator.async_request_refresh()
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SELECT_DJ,
+            handle_select_dj,
+            schema=SERVICE_SELECT_DJ_SCHEMA,
         )

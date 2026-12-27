@@ -21,7 +21,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up SUB/WAVE Radio buttons."""
     coordinator: SubwaveDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([SubwaveLikeButton(coordinator)])
+    async_add_entities([SubwaveLikeButton(coordinator), SubwaveSkipButton(coordinator)])
 
 
 class SubwaveLikeButton(SubwaveEntity, ButtonEntity):
@@ -37,6 +37,29 @@ class SubwaveLikeButton(SubwaveEntity, ButtonEntity):
         """Send a like for the current track."""
         try:
             await self.coordinator.client.async_like_track()
+        except SubwaveRequestError as err:
+            raise HomeAssistantError(str(err)) from err
+        await self.coordinator.async_request_refresh()
+
+
+class SubwaveSkipButton(SubwaveEntity, ButtonEntity):
+    """Button to skip the currently airing track (admin)."""
+
+    _attr_translation_key = "skip_track"
+    _attr_icon = "mdi:skip-next"
+
+    def __init__(self, coordinator: SubwaveDataUpdateCoordinator) -> None:
+        super().__init__(coordinator, "skip_track")
+
+    async def async_press(self) -> None:
+        """Skip the on-air track, targeted at the track we last saw."""
+        expect_id = None
+        if self.coordinator.data:
+            expect_id = self.coordinator.data.now_playing.get(
+                "subsonic_id"
+            ) or self.coordinator.data.now_playing.get("subsonicId")
+        try:
+            await self.coordinator.client.async_skip_track(expect_id)
         except SubwaveRequestError as err:
             raise HomeAssistantError(str(err)) from err
         await self.coordinator.async_request_refresh()
